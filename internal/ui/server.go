@@ -18,7 +18,11 @@ func RunServerWizard(ctx context.Context, a *app.App) error {
 	existing, _ := a.LoadSettings()
 
 	mode := config.ModeIP
-	host := probe.DetectPublicIPv4(ctx)
+	ipInfo := probe.DetectPublicIPv4Detailed(ctx)
+	host := ipInfo.IP
+	if ipInfo.LikelyProxied() {
+		host = ""
+	}
 	ipv4 := host
 	ipv6 := probe.DetectPublicIPv6(ctx)
 	derpPort := pickFreePort("tcp", config.DefaultDERPPort)
@@ -87,6 +91,9 @@ func RunServerWizard(ctx context.Context, a *app.App) error {
 
 	hostTitle := "服务器公网 IPv4 地址"
 	hostDesc := "已自动探测；若不准确请手动修改为本机公网 IP"
+	if ipInfo.LikelyProxied() && host == "" {
+		hostDesc = fmt.Sprintf("检测到代理网卡 (%s)，探测到的 %s 可能是代理出口，请手动填写本机真实公网 IP", strings.Join(ipInfo.ProxyIfaces, ","), ipInfo.IP)
+	}
 	hostPlaceholder := "例如 1.2.3.4"
 	hostValidate := config.ValidateIPv4
 	if mode == config.ModeDomain {
@@ -156,12 +163,12 @@ func RunServerWizard(ctx context.Context, a *app.App) error {
 					Validate(validateRegionIDStr),
 				huh.NewInput().
 					Title("区域代号").
-					Description("纯小写字母/数字，如 hk、myderp").
+					Description("简短英文缩写，如 hk、kr").
 					Value(&regionCode).
 					Validate(config.ValidateRegionCode),
 				huh.NewInput().
 					Title("区域显示名称").
-					Description("在 tailscale netcheck 中看到的名字").
+					Description("netcheck 显示名称（不影响后台设备名）").
 					Value(&regionName),
 			),
 		)
@@ -219,6 +226,7 @@ func RunServerWizard(ctx context.Context, a *app.App) error {
 	if res.NeedsLogin {
 		fmt.Println()
 		loginNow := true
+		machineName := defaultRelayHostname(existing, regionName, regionCode)
 		if err := huh.NewForm(huh.NewGroup(
 			huh.NewConfirm().
 				Title("防白嫖需要本机登录你的 Tailscale 账号，现在立即获取授权链接？").
@@ -227,9 +235,25 @@ func RunServerWizard(ctx context.Context, a *app.App) error {
 				Negative("稍后再说").
 				Value(&loginNow),
 		)).Run(); err == nil && loginNow {
+			if err := huh.NewForm(huh.NewGroup(
+				huh.NewInput().
+					Title("设备名称").
+					Description("在 Tailscale 后台显示的本机名称（字母/数字/短横线）").
+					Placeholder(machineName).
+					Value(&machineName).
+					Validate(func(s string) error {
+						if sanitizeHostname(s) == "" {
+							return errors.New("请输入有效的设备名称（字母/数字/短横线）")
+						}
+						return nil
+					}),
+			)).Run(); err != nil {
+				return err
+			}
+			machineName = sanitizeHostname(machineName)
 			fmt.Println(dimStyle.Render("\n打开下方链接用你的 Tailscale 账号确认授权（按 Ctrl+C 可跳过）："))
 			err := a.SetupClient(ctx, app.ClientSetupInput{
-				Hostname:  "derp-relay",
+				Hostname:  machineName,
 				Userspace: userspaceAuth,
 			}, os.Stdout, printProgress)
 			if err != nil {
@@ -237,11 +261,56 @@ func RunServerWizard(ctx context.Context, a *app.App) error {
 				fmt.Println(dimStyle.Render("可稍后在主菜单选择「加入组网」完成登录。"))
 			} else {
 				fmt.Println(okStyle.Render("\n防白嫖账号授权成功！"))
-				fmt.Println(warnStyle.Render("重要提醒：请到 https://login.tailscale.com/admin/machines 找到 derp-relay，点右侧「...」→ Disable key expiry（禁用密钥过期）。"))
+				fmt.Println(warnStyle.Render(fmt.Sprintf("重要提醒：请到 https://login.tailscale.com/admin/machines 找到 %s，点右侧「...」→ Disable key expiry（禁用密钥过期）。", machineName)))
 			}
 		}
 	}
 	return nil
+}
+
+func defaultRelayHostname(existing *config.Settings, regionName, regionCode string) string {
+	if existing != nil && existing.Client != nil {
+		if h := sanitizeHostname(existing.Client.Hostname); h != "" && h != "derp-relay" {
+			return h
+		}
+	}
+	if strings.TrimSpace(regionName) != "" && strings.TrimSpace(regionName) != config.DefaultRegionName {
+		if h := sanitizeHostname(regionName); h != "" {
+			return h
+		}
+	}
+	if strings.TrimSpace(regionCode) != "" && strings.TrimSpace(regionCode) != config.DefaultRegionCode {
+		if h := sanitizeHostname(regionCode); h != "" {
+			return h
+		}
+	}
+	return "derp-relay"
+}
+
+func sanitizeHostname(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" {
+		return ""
+	}
+	var b strings.Builder
+	prevDash := false
+	for _, r := range s {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'):
+			b.WriteRune(r)
+			prevDash = false
+		case r == '-' || r == '_' || r == ' ':
+			if b.Len() > 0 && !prevDash {
+				b.WriteByte('-')
+				prevDash = true
+			}
+		}
+	}
+	out := strings.Trim(b.String(), "-")
+	if len(out) > 63 {
+		out = strings.TrimRight(out[:63], "-")
+	}
+	return out
 }
 
 func printDERPResult(res *app.DERPSetupResult) {
@@ -267,6 +336,11 @@ func printDERPResult(res *app.DERPSetupResult) {
 	} else {
 		fmt.Println(warnStyle.Render(fmt.Sprintf("  [未通] STUN (%d/udp): %v", res.Config.STUNPort, res.STUNCheckEr)))
 		fmt.Println(dimStyle.Render("         请检查云服务器安全组/防火墙是否放行 UDP " + strconv.Itoa(res.Config.STUNPort)))
+	}
+	if (res.DERPCheckEr != nil || res.STUNCheckEr != nil) {
+		if proxyIfaces := probe.DetectProxyInterfaces(); len(proxyIfaces) > 0 {
+			fmt.Println(warnStyle.Render(fmt.Sprintf("  [提示] 检测到代理网卡 (%s)，请确认上方填写的是本机真实公网 IP，且透明代理未拦截本机出站探活。", strings.Join(proxyIfaces, ","))))
+		}
 	}
 
 	fmt.Println()

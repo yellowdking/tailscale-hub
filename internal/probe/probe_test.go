@@ -36,3 +36,28 @@ func TestIsVirtualInterface(t *testing.T) {
 		t.Fatal("expected physical interfaces not to be skipped")
 	}
 }
+
+func TestIsProxyInterface(t *testing.T) {
+	for _, name := range []string{"singtun0", "mihomo0", "clash0", "tun0", "utun3"} {
+		if !isProxyInterface(name) {
+			t.Fatalf("expected %q to be detected as proxy interface", name)
+		}
+	}
+	for _, name := range []string{"eth0", "ens5", "docker0", "tailscale0", "lo"} {
+		if isProxyInterface(name) {
+			t.Fatalf("expected %q not to be detected as proxy interface", name)
+		}
+	}
+}
+
+func TestParseSSHConnectionServerIP(t *testing.T) {
+	if got := parseSSHConnectionServerIP("171.37.92.161 54321 43.155.231.14 55822"); got != "43.155.231.14" {
+		t.Fatalf("expected public server IP 43.155.231.14, got %q", got)
+	}
+	if got := parseSSHConnectionServerIP("171.37.92.161 54321 10.8.0.12 55822"); got != "" {
+		t.Fatalf("expected private NAT IP ignored, got %q", got)
+	}
+	if got := parseSSHConnectionServerIP("171.37.92.161 54321 100.108.156.7 55822"); got != "" {
+		t.Fatalf("expected CGNAT Tailscale IP ignored, got %q", got)
+	}
+}

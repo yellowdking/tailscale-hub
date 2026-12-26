@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -41,8 +42,125 @@ var ipv6Endpoints = []string{
 	"https://ipv6.icanhazip.com",
 }
 
+// PublicIPResult describes the auto-detected public IPv4 and whether a transparent proxy TUN is active.
+type PublicIPResult struct {
+	IP          string
+	FromHTTP    bool
+	ProxyIfaces []string
+}
+
+// LikelyProxied reports true when the IP came from an external HTTP check while a proxy TUN interface is up.
+func (r PublicIPResult) LikelyProxied() bool {
+	return r.FromHTTP && len(r.ProxyIfaces) > 0
+}
+
 func DetectPublicIPv4(ctx context.Context) string {
-	return detectPublicIP(ctx, ipv4Endpoints, true)
+	return DetectPublicIPv4Detailed(ctx).IP
+}
+
+// DetectPublicIPv4Detailed prefers local physical-interface public IPv4 or SSH_CONNECTION server IP
+// before falling back to external HTTP probes, and reports active proxy TUN interfaces.
+func DetectPublicIPv4Detailed(ctx context.Context) PublicIPResult {
+	proxyIfaces := DetectProxyInterfaces()
+	if ip := DetectLocalPublicIPv4(); ip != "" {
+		return PublicIPResult{IP: ip, FromHTTP: false, ProxyIfaces: proxyIfaces}
+	}
+	if ip := parseSSHConnectionServerIP(os.Getenv("SSH_CONNECTION")); ip != "" {
+		return PublicIPResult{IP: ip, FromHTTP: false, ProxyIfaces: proxyIfaces}
+	}
+	ip := detectPublicIP(ctx, ipv4Endpoints, true)
+	return PublicIPResult{IP: ip, FromHTTP: ip != "", ProxyIfaces: proxyIfaces}
+}
+
+// DetectLocalPublicIPv4 returns the first global public IPv4 bound directly to a non-virtual interface.
+func DetectLocalPublicIPv4() string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return ""
+	}
+	var ips []string
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		if isVirtualInterface(iface.Name) {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			ipNet, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			addr, ok := netip.AddrFromSlice(ipNet.IP.To4())
+			if !ok || !isGlobalPublicIPv4(addr) {
+				continue
+			}
+			ips = append(ips, addr.String())
+		}
+	}
+	if len(ips) == 0 {
+		return ""
+	}
+	sort.Strings(ips)
+	return ips[0]
+}
+
+func parseSSHConnectionServerIP(sshConn string) string {
+	fields := strings.Fields(strings.TrimSpace(sshConn))
+	if len(fields) < 3 {
+		return ""
+	}
+	addr, err := netip.ParseAddr(fields[2])
+	if err != nil || !isGlobalPublicIPv4(addr) {
+		return ""
+	}
+	return addr.String()
+}
+
+var cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
+
+func isGlobalPublicIPv4(addr netip.Addr) bool {
+	if !addr.Is4() || !addr.IsGlobalUnicast() || addr.IsPrivate() || cgnatPrefix.Contains(addr) {
+		return false
+	}
+	return true
+}
+
+// DetectProxyInterfaces returns names of active transparent proxy TUN interfaces (excluding tailscale).
+func DetectProxyInterfaces() []string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 {
+			continue
+		}
+		if isProxyInterface(iface.Name) {
+			out = append(out, iface.Name)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func isProxyInterface(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	if lower == "" || strings.HasPrefix(lower, "tailscale") {
+		return false
+	}
+	prefixes := []string{"singtun", "mihomo", "clash", "metacube", "v2ray", "xray", "tun", "utun"}
+	for _, p := range prefixes {
+		if strings.HasPrefix(lower, p) {
+			return true
+		}
+	}
+	return false
 }
 
 func DetectPublicIPv6(ctx context.Context) string {
