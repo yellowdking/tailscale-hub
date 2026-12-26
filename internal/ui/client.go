@@ -19,6 +19,7 @@ func RunClientWizard(ctx context.Context, a *app.App) error {
 	runMode := "full"
 	authMode := "browser"
 	authKey := ""
+	tagServer := false
 	acceptRoutes := true
 	acceptDNS := true
 	exitNode := false
@@ -31,6 +32,7 @@ func RunClientWizard(ctx context.Context, a *app.App) error {
 		if c.Userspace {
 			runMode = "userspace"
 		}
+		tagServer = c.TagServer
 		acceptRoutes = c.AcceptRoutes
 		acceptDNS = c.AcceptDNS
 		exitNode = c.AdvertiseExitNode
@@ -96,7 +98,7 @@ func RunClientWizard(ctx context.Context, a *app.App) error {
 		optForm := huh.NewForm(
 			huh.NewGroup(
 				huh.NewConfirm().
-					Title("是否允许其他设备接收本机作为出口节点（Exit Node）？").
+					Title("是否允许其他设备使用本机作为出口节点（Exit Node）？").
 					Description("开启后其他设备可通过本机出口上网；普通组网选「暂不开启」").
 					Affirmative("开启").
 					Negative("暂不开启").
@@ -113,6 +115,12 @@ func RunClientWizard(ctx context.Context, a *app.App) error {
 					Affirmative("启用").
 					Negative("关闭").
 					Value(&acceptDNS),
+				huh.NewConfirm().
+					Title("标记为服务器节点（自动免 180 天密钥过期）？").
+					Description("需先在 Tailscale ACL 保存过本工具生成的完整配置（含 tag:server），未保存过请先选「暂不标记」").
+					Affirmative("标记 tag:server").
+					Negative("暂不标记").
+					Value(&tagServer),
 			),
 		)
 		if err := optForm.Run(); err != nil {
@@ -124,6 +132,7 @@ func RunClientWizard(ctx context.Context, a *app.App) error {
 		Hostname:          strings.TrimSpace(hostname),
 		AuthKey:           strings.TrimSpace(authKey),
 		Userspace:         userspace,
+		TagServer:         tagServer,
 		AdvertiseRoutes:   routes,
 		AdvertiseExitNode: exitNode,
 		AcceptRoutes:      acceptRoutes,
@@ -136,7 +145,7 @@ func RunClientWizard(ctx context.Context, a *app.App) error {
 	fmt.Println()
 	fmt.Println(okStyle.Render("本机已成功加入 Tailscale 组网"))
 	if len(routes) > 0 || exitNode {
-		fmt.Println(warnStyle.Render("提醒：开放子网路由或出口节点后，需在 https://login.tailscale.com/admin/machines 找到本机，点右侧「...」→ Edit route settings 勾选启用。"))
+		fmt.Println(dimStyle.Render("提示：若已在 ACL 保存过本工具生成的 autoApprovers 配置，局域网路由与出口节点会自动批准；否则请到后台 Machines 页面勾选启用。"))
 	}
 	if st, err := a.QueryTailscaleStatus(); err == nil && len(st.TailscaleIPs) > 0 {
 		fmt.Printf("  设备名: %s | 组网 IP: %s\n", st.HostName, strings.Join(st.TailscaleIPs, ", "))

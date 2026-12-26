@@ -59,6 +59,7 @@ type ClientConfig struct {
 	Enabled           bool     `json:"enabled"`
 	Hostname          string   `json:"hostname,omitempty"`
 	Userspace         bool     `json:"userspace,omitempty"`
+	TagServer         bool     `json:"tag_server,omitempty"`
 	AdvertiseRoutes   []string `json:"advertise_routes,omitempty"`
 	AdvertiseExitNode bool     `json:"advertise_exit_node,omitempty"`
 	AcceptRoutes      bool     `json:"accept_routes,omitempty"`

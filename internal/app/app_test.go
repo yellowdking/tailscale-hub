@@ -39,6 +39,11 @@ func TestGenerateACLJSON(t *testing.T) {
 	if !strings.Contains(full, `"IPv6": "none"`) {
 		t.Fatalf("missing IPv6 none:\n%s", full)
 	}
+	for _, want := range []string{`"tagOwners"`, `"tag:server"`, `"autoApprovers"`, `"192.168.0.0/16"`, `"exitNode"`, `"autogroup:admin"`} {
+		if !strings.Contains(full, want) {
+			t.Fatalf("missing %s in full ACL:\n%s", want, full)
+		}
+	}
 
 	domainCfg := &config.DERPConfig{
 		Mode:               config.ModeDomain,

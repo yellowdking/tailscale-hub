@@ -248,6 +248,7 @@ type ClientSetupInput struct {
 	Hostname          string
 	AuthKey           string
 	Userspace         bool
+	TagServer         bool
 	AdvertiseRoutes   []string
 	AdvertiseExitNode bool
 	AcceptRoutes      bool
@@ -285,6 +286,9 @@ func (a *App) SetupClient(ctx context.Context, in ClientSetupInput, out io.Write
 	if strings.TrimSpace(in.AuthKey) != "" {
 		args = append(args, "--auth-key="+strings.TrimSpace(in.AuthKey))
 	}
+	if in.TagServer {
+		args = append(args, "--advertise-tags=tag:server")
+	}
 	if in.Userspace {
 		args = append(args, "--accept-dns=false", "--accept-routes=false")
 	} else {
@@ -314,6 +318,7 @@ func (a *App) SetupClient(ctx context.Context, in ClientSetupInput, out io.Write
 		Enabled:           true,
 		Hostname:          strings.TrimSpace(in.Hostname),
 		Userspace:         in.Userspace,
+		TagServer:         in.TagServer,
 		AdvertiseRoutes:   in.AdvertiseRoutes,
 		AdvertiseExitNode: in.AdvertiseExitNode,
 		AcceptRoutes:      in.AcceptRoutes,
@@ -517,9 +522,17 @@ func GenerateACLJSON(cfg *config.DERPConfig, full bool) (string, error) {
 	}
 
 	doc := struct {
+		TagOwners     map[string][]string `json:"tagOwners"`
+		AutoApprovers struct {
+			Routes   map[string][]string `json:"routes"`
+			ExitNode []string            `json:"exitNode"`
+		} `json:"autoApprovers"`
 		ACLs    []map[string]any `json:"acls"`
 		DERPMap aclDERPMap       `json:"derpMap"`
 	}{
+		TagOwners: map[string][]string{
+			"tag:server": {"autogroup:admin"},
+		},
 		ACLs: []map[string]any{
 			{
 				"action": "accept",
@@ -529,6 +542,13 @@ func GenerateACLJSON(cfg *config.DERPConfig, full bool) (string, error) {
 		},
 		DERPMap: dm,
 	}
+	approvers := []string{"autogroup:admin", "tag:server"}
+	doc.AutoApprovers.Routes = map[string][]string{
+		"10.0.0.0/8":     approvers,
+		"172.16.0.0/12":  approvers,
+		"192.168.0.0/16": approvers,
+	}
+	doc.AutoApprovers.ExitNode = approvers
 	b, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return "", err
