@@ -65,3 +65,16 @@ func TestExtractTailscaleTarball(t *testing.T) {
 		t.Fatalf("tailscaled mismatch: %q %v", string(b2), err)
 	}
 }
+
+func TestApplyMirror(t *testing.T) {
+	u := "https://github.com/yellowdking/tailscale-hub/releases/download/v0.1.2/SHA256SUMS"
+	got := applyMirror(u, "https://hubproxy.wlyarlya.space")
+	want := "https://hubproxy.wlyarlya.space/" + u
+	if got != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+	// Idempotent when mirror prefix is already present
+	if got2 := applyMirror(got, "https://hubproxy.wlyarlya.space/"); got2 != want {
+		t.Fatalf("expected idempotent result, got %q", got2)
+	}
+}

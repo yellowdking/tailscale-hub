@@ -4,14 +4,22 @@ Linux 端 Tailscale 组网与自建 DERP 中继交互式管理工具（二进制
 
 ## 一键安装
 
+直连安装：
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/yellowdking/tailscale-hub/main/scripts/install.sh | sudo bash
 ```
 
-国内服务器可指定下载加速前缀：
+通过自建 [HubProxy](https://github.com/sky22333/hubproxy) 或其他 GitHub 加速站安装（自动识别并保存加速地址，后续安装/升级核心全程走加速）：
 
 ```bash
-TAILSCALE_HUB_MIRROR=https://ghfast.top curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/yellowdking/tailscale-hub/main/scripts/install.sh | sudo bash
+curl -fsSL https://your-hubproxy.example.com/https://raw.githubusercontent.com/yellowdking/tailscale-hub/main/scripts/install.sh | sudo bash
+```
+
+也可通过参数显式指定加速地址：
+
+```bash
+curl -fsSL https://your-hubproxy.example.com/https://raw.githubusercontent.com/yellowdking/tailscale-hub/main/scripts/install.sh | sudo bash -s -- --mirror https://your-hubproxy.example.com
 ```
 
 安装完成后会自动进入交互菜单，后续随时执行 `sudo tshub`（或 `sudo tailscale-hub`）打开。

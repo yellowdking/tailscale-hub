@@ -6,6 +6,23 @@ INSTALL_BIN="/usr/local/bin/tailscale-hub"
 ALIAS_BIN="/usr/local/bin/tshub"
 VERSION="${TAILSCALE_HUB_VERSION:-latest}"
 MIRROR="${TAILSCALE_HUB_MIRROR:-}"
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --mirror|-m)
+      MIRROR="${2:-}"
+      shift 2
+      ;;
+    --version|-v)
+      VERSION="${2:-}"
+      shift 2
+      ;;
+    *)
+      shift
+      ;;
+  esac
+done
+
 MIRROR="${MIRROR%/}"
 
 if [ "$(id -u)" -ne 0 ]; then
@@ -67,6 +84,16 @@ BASE_URL="https://github.com/${REPO}/releases/download/${VERSION}"
 DOWNLOAD_URL="$(apply_mirror "${BASE_URL}/${ASSET}")"
 SUMS_URL="$(apply_mirror "${BASE_URL}/SHA256SUMS")"
 
+# Auto-detect mirror prefix if script URLs were rewritten by a proxy like hubproxy.
+EFFECTIVE_MIRROR="$MIRROR"
+if [ -z "$EFFECTIVE_MIRROR" ]; then
+  case "$BASE_URL" in
+    http://*"/https://github.com/"*|https://*"/https://github.com/"*)
+      EFFECTIVE_MIRROR="${BASE_URL%%/https://github.com/*}"
+      ;;
+  esac
+fi
+
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
@@ -86,6 +113,11 @@ fi
 
 install -m 0755 "${TMP_DIR}/${ASSET}" "$INSTALL_BIN"
 ln -sf "$INSTALL_BIN" "$ALIAS_BIN"
+
+if [ -n "$EFFECTIVE_MIRROR" ]; then
+  "$INSTALL_BIN" mirror set "$EFFECTIVE_MIRROR" >/dev/null 2>&1 || true
+  echo "已自动保存下载加速地址: ${EFFECTIVE_MIRROR}"
+fi
 
 echo "已安装 tailscale-hub ${VERSION} 到 ${INSTALL_BIN}（快捷命令: tshub）"
 if [ "${TAILSCALE_HUB_NO_LAUNCH:-0}" != "1" ] && [ -r /dev/tty ]; then

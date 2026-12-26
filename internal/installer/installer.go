@@ -130,10 +130,37 @@ func InstallTailscale(ctx context.Context, version, mirror, binDir string, progr
 	}
 
 	version = strings.TrimSpace(version)
+	wantLatest := version == "" || version == "latest"
+	mirror = strings.TrimSpace(mirror)
+
+	// When a GitHub mirror (such as hubproxy) is configured and installing latest,
+	// prefer the mirrored Tailscale tarball published in our GitHub Release because
+	// GitHub proxies typically do not proxy pkgs.tailscale.com.
+	if wantLatest && mirror != "" {
+		if ver, err := installTailscaleFromGitHubRelease(ctx, mirror, arch, binDir, progress); err == nil {
+			return ver, nil
+		}
+		emit(progress, "镜像源未获取到 Tailscale 包，尝试直连官方源...")
+	}
+
+	ver, err := installTailscaleFromOfficial(ctx, version, arch, binDir, progress)
+	if err == nil {
+		return ver, nil
+	}
+	if wantLatest && mirror == "" {
+		emit(progress, "官方源下载失败，尝试从 GitHub Release 镜像包安装...")
+		if mver, merr := installTailscaleFromGitHubRelease(ctx, "", arch, binDir, progress); merr == nil {
+			return mver, nil
+		}
+	}
+	return "", err
+}
+
+func installTailscaleFromOfficial(ctx context.Context, version, arch, binDir string, progress func(string)) (string, error) {
 	var tarballName, resolvedVer string
 	if version == "" || version == "latest" {
 		emit(progress, "查询 Tailscale 最新稳定版本...")
-		meta, err := fetchTailscaleStableMeta(ctx, mirror)
+		meta, err := fetchTailscaleStableMeta(ctx, "")
 		if err != nil {
 			return "", err
 		}
@@ -156,7 +183,7 @@ func InstallTailscale(ctx context.Context, version, mirror, binDir string, progr
 
 	tgzPath := filepath.Join(tmpDir, tarballName)
 	emit(progress, fmt.Sprintf("下载 Tailscale %s (%s) ...", resolvedVer, arch))
-	if err := downloadWithFallback(ctx, rawURL, mirror, tgzPath); err != nil {
+	if err := downloadFile(ctx, rawURL, tgzPath); err != nil {
 		return "", fmt.Errorf("下载 Tailscale 失败: %w", err)
 	}
 
@@ -168,6 +195,60 @@ func InstallTailscale(ctx context.Context, version, mirror, binDir string, progr
 		return "", err
 	}
 	return resolvedVer, nil
+}
+
+func installTailscaleFromGitHubRelease(ctx context.Context, mirror, arch, binDir string, progress func(string)) (string, error) {
+	if mirror != "" {
+		emit(progress, "通过加速源查询 Tailscale 核心包 ("+mirror+") ...")
+	} else {
+		emit(progress, "从 GitHub Release 查询 Tailscale 核心包...")
+	}
+	rel, err := fetchGitHubRelease(ctx, HubRepo, "latest", mirror)
+	if err != nil {
+		return "", err
+	}
+	assetName := fmt.Sprintf("tailscale-linux-%s.tgz", arch)
+	var assetURL, sumsURL string
+	for _, a := range rel.Assets {
+		switch a.Name {
+		case assetName:
+			assetURL = applyMirror(a.BrowserDownloadURL, mirror)
+		case "SHA256SUMS":
+			sumsURL = applyMirror(a.BrowserDownloadURL, mirror)
+		}
+	}
+	if assetURL == "" {
+		return "", fmt.Errorf("Release %s 中未包含 %s", rel.TagName, assetName)
+	}
+
+	tmpDir, err := os.MkdirTemp("", "tailscale-release-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(tmpDir)
+
+	tgzPath := filepath.Join(tmpDir, assetName)
+	emit(progress, fmt.Sprintf("下载 %s (%s) ...", assetName, rel.TagName))
+	if err := downloadFile(ctx, assetURL, tgzPath); err != nil {
+		return "", err
+	}
+	if sumsURL != "" {
+		emit(progress, "校验文件完整性...")
+		if err := verifyChecksum(ctx, sumsURL, assetName, tgzPath); err != nil {
+			return "", err
+		}
+	}
+	emit(progress, "解压并安装 tailscale 与 tailscaled ...")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		return "", err
+	}
+	if err := extractTailscaleTarball(tgzPath, binDir); err != nil {
+		return "", err
+	}
+	if v, err := InstalledTailscaleVersion(binDir); err == nil && v != "" {
+		return v, nil
+	}
+	return rel.TagName, nil
 }
 
 func InstallDerper(ctx context.Context, version, mirror, binDir string, progress func(string)) (string, error) {
@@ -395,15 +476,6 @@ func fetchGitHubReleaseURL(ctx context.Context, endpoint string) (*githubRelease
 		return nil, errors.New("未获取到有效版本号")
 	}
 	return &rel, nil
-}
-
-func downloadWithFallback(ctx context.Context, rawURL, mirror, dstPath string) error {
-	if err := downloadFile(ctx, rawURL, dstPath); err == nil {
-		return nil
-	} else if strings.TrimSpace(mirror) == "" {
-		return err
-	}
-	return downloadFile(ctx, applyMirror(rawURL, mirror), dstPath)
 }
 
 func downloadFile(ctx context.Context, rawURL, dstPath string) error {

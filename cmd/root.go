@@ -48,6 +48,7 @@ func newRootCmd() *cobra.Command {
 		newACLCmd(a),
 		newCheckCmd(a),
 		newUpgradeCmd(a),
+		newMirrorCmd(a),
 	)
 	return root
 }
@@ -180,6 +181,54 @@ func upgradeAll(ctx context.Context, a *app.App, progress func(string)) error {
 		fmt.Println("DERP 核心已升级到:", v)
 	}
 	return nil
+}
+
+func newMirrorCmd(a *app.App) *cobra.Command {
+	c := &cobra.Command{
+		Use:   "mirror",
+		Short: "查看或设置下载加速地址（如自建 hubproxy）",
+		Run: func(cmd *cobra.Command, args []string) {
+			m := a.ResolveMirror("")
+			if m == "" {
+				fmt.Println("当前未设置下载加速地址（直连）")
+				return
+			}
+			fmt.Println(m)
+		},
+	}
+	c.AddCommand(
+		&cobra.Command{
+			Use:   "set <url>",
+			Short: "设置并保存下载加速地址",
+			Args:  cobra.ExactArgs(1),
+			RunE: func(cmd *cobra.Command, args []string) error {
+				if err := requireRoot(); err != nil {
+					return err
+				}
+				saved, err := a.SetMirror(args[0])
+				if err != nil {
+					return err
+				}
+				fmt.Println("已保存下载加速地址:", saved)
+				return nil
+			},
+		},
+		&cobra.Command{
+			Use:   "clear",
+			Short: "清除下载加速地址（恢复直连）",
+			RunE: func(cmd *cobra.Command, args []string) error {
+				if err := requireRoot(); err != nil {
+					return err
+				}
+				if _, err := a.SetMirror(""); err != nil {
+					return err
+				}
+				fmt.Println("已清除下载加速地址（恢复直连）")
+				return nil
+			},
+		},
+	)
+	return c
 }
 
 func requireRoot() error {

@@ -45,9 +45,18 @@ jobs:
           )
           rm -rf "$TMP_DERP"
 
+      - name: Fetch official Tailscale static tarballs
+        run: |
+          META_JSON="$(curl -fsSL 'https://pkgs.tailscale.com/stable/?mode=json')"
+          AMD64_TGZ="$(echo "$META_JSON" | jq -r '.Tarballs.amd64')"
+          ARM64_TGZ="$(echo "$META_JSON" | jq -r '.Tarballs.arm64')"
+          echo "Tailscale amd64: ${AMD64_TGZ}, arm64: ${ARM64_TGZ}"
+          curl -fsSL "https://pkgs.tailscale.com/stable/${AMD64_TGZ}" -o dist/tailscale-linux-amd64.tgz
+          curl -fsSL "https://pkgs.tailscale.com/stable/${ARM64_TGZ}" -o dist/tailscale-linux-arm64.tgz
+
       - name: Generate SHA256SUMS
         run: |
-          (cd dist && sha256sum tailscale-hub-linux-amd64 tailscale-hub-linux-arm64 derper-linux-amd64 derper-linux-arm64 > SHA256SUMS)
+          (cd dist && sha256sum tailscale-hub-linux-amd64 tailscale-hub-linux-arm64 derper-linux-amd64 derper-linux-arm64 tailscale-linux-amd64.tgz tailscale-linux-arm64.tgz > SHA256SUMS)
           ls -lh dist/
           cat dist/SHA256SUMS
 
@@ -60,4 +69,6 @@ jobs:
             dist/tailscale-hub-linux-arm64
             dist/derper-linux-amd64
             dist/derper-linux-arm64
+            dist/tailscale-linux-amd64.tgz
+            dist/tailscale-linux-arm64.tgz
             dist/SHA256SUMS
