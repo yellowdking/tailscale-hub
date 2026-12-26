@@ -1,0 +1,63 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Test
+        run: |
+          go vet ./...
+          go test -v ./...
+
+      - name: Build tailscale-hub Linux binaries
+        env:
+          TAG: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          mkdir -p dist
+          LDFLAGS="-s -w -X github.com/yellowdking/tailscale-hub/cmd.Version=${TAG} -X github.com/yellowdking/tailscale-hub/cmd.Commit=${COMMIT::7}"
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="${LDFLAGS}" -o dist/tailscale-hub-linux-amd64 .
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="${LDFLAGS}" -o dist/tailscale-hub-linux-arm64 .
+
+      - name: Build official Tailscale derper Linux binaries
+        run: |
+          TMP_DERP="$(mktemp -d)"
+          (
+            cd "$TMP_DERP"
+            go mod init derper-build
+            GOTOOLCHAIN=auto go get tailscale.com/cmd/derper@latest
+            CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOTOOLCHAIN=auto go build -trimpath -ldflags="-s -w" -o "${GITHUB_WORKSPACE}/dist/derper-linux-amd64" tailscale.com/cmd/derper
+            CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOTOOLCHAIN=auto go build -trimpath -ldflags="-s -w" -o "${GITHUB_WORKSPACE}/dist/derper-linux-arm64" tailscale.com/cmd/derper
+          )
+          rm -rf "$TMP_DERP"
+
+      - name: Generate SHA256SUMS
+        run: |
+          (cd dist && sha256sum tailscale-hub-linux-amd64 tailscale-hub-linux-arm64 derper-linux-amd64 derper-linux-arm64 > SHA256SUMS)
+          ls -lh dist/
+          cat dist/SHA256SUMS
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/tailscale-hub-linux-amd64
+            dist/tailscale-hub-linux-arm64
+            dist/derper-linux-amd64
+            dist/derper-linux-arm64
+            dist/SHA256SUMS
